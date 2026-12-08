@@ -439,6 +439,37 @@ theorem FrameSetup.empty (activation : Nat) (m : Memory) : FrameSetup activation
   ⟨⟨.refl _, by simp⟩, by simp [FrameAllocations], .refl _ _, rfl, rfl, id,
     by simp [SlotsReferencesValid], by simp, rfl, .refl _⟩
 
+/-- Frame entry's memory after it issues the activation identity without storage. -/
+abbrev Memory.issueActivation (m : Memory) : Memory := { m with
+  cells := fun id offset => if id = m.nextIdentity then ⟨0, false⟩ else m.cells id offset
+  slots := fun id offset => if id = m.nextIdentity then .null else m.slots id offset
+  nextIdentity := m.nextIdentity + 1 }
+
+/-- Issuing an identity without storage keeps memory well formed. -/
+theorem Memory.WellFormed.issueActivation {m : Memory} (formed : m.WellFormed) :
+    m.issueActivation.WellFormed where
+  allocations id allocation found :=
+    ⟨Nat.lt_succ_of_lt (formed.allocations id allocation found).1,
+      (formed.allocations id allocation found).2⟩
+  slots id offset reference held := by
+    simp only [Memory.issueActivation] at held
+    split at held
+    · cases held
+    · exact Nat.lt_succ_of_lt (formed.slots id offset reference held)
+  views := formed.views
+  pools := formed.pools.mono (Nat.le_succ _)
+#print axioms Memory.WellFormed.issueActivation
+
+/-- Issuing the activation identity is a setup step that creates no home. -/
+theorem FrameSetup.issueActivation (activation : Nat) (m : Memory) :
+    FrameSetup activation m m.issueActivation [] [] :=
+  ⟨⟨⟨Nat.le_succ _, fun _ _ => rfl⟩, by simp⟩, by simp [FrameAllocations],
+    ⟨fun _ _ => rfl, fun id old offset => by simp [Nat.ne_of_lt old], fun _ _ _ _ => rfl,
+      fun id old offset => by simp [Nat.ne_of_lt old]⟩, rfl, rfl,
+    Memory.WellFormed.issueActivation, by simp [SlotsReferencesValid], by simp, rfl,
+    .of_allocations rfl⟩
+#print axioms FrameSetup.issueActivation
+
 /-- Compose effects once; clients project their required invariant. -/
 theorem FrameSetup.append {activation : Nat} {first middle last : Memory}
     {left right : List LocalSlot} {leftIds rightIds : List AllocationId}
@@ -769,7 +800,7 @@ theorem enterFrame_setup (body : CIL.Method) (args : List Value) (m result : Mem
     FrameSetup frame.activation m result frame.locals frame.owned := by
   simp only [enterFrame] at h
   cases hl : makeSelectedLocals m.nextIdentity body.opaqueVectorLocals body.localKinds
-      body.locals m <;>
+      body.locals m.issueActivation <;>
     simp only [hl, Bind.bind, Except.bind] at h
   · cases h
   · rename_i locals
@@ -780,8 +811,9 @@ theorem enterFrame_setup (body : CIL.Method) (args : List Value) (m result : Mem
     · rename_i parameters
       obtain ⟨parameters, ids, final⟩ := parameters
       cases h
-      exact (makeSelectedLocals_setup _ _ _ _ _ _ _ _ hl).append
-        (makeParameterHomes_setup _ _ _ _ _ _ _ hp)
+      simpa only [List.nil_append] using (FrameSetup.issueActivation _ m).append
+        ((makeSelectedLocals_setup _ _ _ _ _ _ _ _ hl).append
+          (makeParameterHomes_setup _ _ _ _ _ _ _ hp))
 
 /-- Entering a frame charges nothing to the object heap budget, so a caller's grant reaches the
     callee's first `newobj` whole. -/

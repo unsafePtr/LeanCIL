@@ -3,9 +3,9 @@ import CIL.Safety.AllocationRenaming
 /-!
 # Allocation descriptors under frame-scope correspondence
 
-Allocation identities and activation labels have different lifetimes. A scope relation
-records corresponding activations without requiring a global function: an empty source
-frame and its child can share an activation label while their padded targets do not.
+Allocation identities and activation labels have different lifetimes.
+A scope relation records corresponding activations without requiring a global function.
+Padding shifts target identities, so a source activation and its target need not share a label.
 -/
 
 namespace CIL.Safety

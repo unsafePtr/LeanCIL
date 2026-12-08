@@ -321,15 +321,15 @@ theorem enterFrame_succeeds (body : CIL.Method) (args : List Value) (m : Memory)
     (fits : FrameSetupFits body args) :
     ∃ frame memory, enterFrame body args m = .ok (frame, memory) := by
   obtain ⟨locals, owned, memory, prepared⟩ :=
-    makeSelectedLocals_succeeds m m.nextIdentity body.opaqueVectorLocals body.localKinds
-      body.locals wellFormed fits.1 fits.2.2
-  have setup := makeSelectedLocals_setup _ _ _ _ _ _ _ _ prepared
+    makeSelectedLocals_succeeds _ m.nextIdentity body.opaqueVectorLocals body.localKinds
+      body.locals wellFormed.issueActivation fits.1 fits.2.2
+  have setup := (FrameSetup.issueActivation _ m).append (makeSelectedLocals_setup _ _ _ _ _ _ _ _ prepared)
   have valid := setup.wellFormed wellFormed
   obtain ⟨parameters, other, final, parametersMade⟩ := makeParameterHomes_succeeds memory
     m.nextIdentity body.parameterHomes args valid (validArgs.preserve wellFormed setup.fresh.1)
     fits.2.1
   exact ⟨⟨m.nextIdentity, locals ++ parameters.map Prod.snd, owned ++ other, 0, []⟩, final, by
-    simp [enterFrame, prepared, parametersMade, Bind.bind, Except.bind, Pure.pure,
+    simp only [enterFrame, prepared, parametersMade, Bind.bind, Except.bind, Pure.pure,
       Except.pure]⟩
 
 /-- Entering a frame whose metadata fits its arguments succeeds and starts the callee in a

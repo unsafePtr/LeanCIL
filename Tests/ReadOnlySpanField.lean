@@ -1,9 +1,23 @@
 import CIL.Safety.ReadOnlySpanField
+import CIL.Safety.FrameSetupLemmas
+import CIL.Safety.StackAllocation
 
 /-! # Construction, aliasing and lifetime of a readonly byte-span field -/
 
 namespace Tests.ReadOnlySpanField
 open CIL.Safety
+
+/-- A method without locals or parameter homes, whose entry allocates nothing. -/
+private def emptyBody : CIL.Method := { code := [.ret], locals := [], returnsValue := false }
+
+/-- A frame entered without homes still issues its activation identity. -/
+private def enter (memory : Memory) : Frame × Memory :=
+  (⟨memory.nextIdentity, [], [], 0, []⟩, memory.issueActivation)
+
+/-- The helper enters a frame exactly as the interpreter enters `emptyBody`. -/
+theorem enter_eq_enterFrame (memory : Memory) :
+    enterFrame emptyBody [] memory = .ok (enter memory) := rfl
+#print axioms enter_eq_enterFrame
 
 /-- Allocation zero is a caller-owned buffer with initialized bytes and a writable alias. -/
 private def memory : Memory := {
@@ -16,13 +30,10 @@ private def memory : Memory := {
 /-- The interior slice needs two bytes to encode its length. -/
 private def digits : SpanView := ⟨.address ⟨0, 9⟩, 300, 1, false⟩
 
-/-- The frame enters at the allocation watermark used by the interpreter. -/
-private def frame (memory : Memory) : Frame := {
-  activation := memory.nextIdentity, locals := [], owned := [] }
-
 /-- Each case starts with a fresh field and the frame responsible for expiring it. -/
 private def withField {α : Type} (inspect : ReadOnlySpanField → Frame → Memory → Checked α) := do
-  let (field, owner, reserved) ← ReadOnlySpanField.reserve memory (frame memory)
+  let (owner, entered) := enter memory
+  let (field, owner, reserved) ← ReadOnlySpanField.reserve entered owner
   inspect field owner reserved
 
 /-- The constructor assignment preserves an interior reference and a multi-byte length. -/
@@ -90,18 +101,19 @@ theorem backing_authority :
 /-- A nested reader may retain a slice of a buffer already owned by an outer frame. -/
 theorem outer_frame_borrow :
     (do
-      let outer := frame memory
-      let (buffer, before) ← allocate memory ⟨.frame outer.activation, ⟨2, 1, []⟩, true, []⟩
-      let (field, _, before) ← ReadOnlySpanField.reserve before (frame before)
+      let (outer, before) := enter memory
+      let (buffer, before) ← allocate before ⟨.frame outer.activation, ⟨2, 1, []⟩, true, []⟩
+      let (inner, before) := enter before
+      let (field, _, before) ← ReadOnlySpanField.reserve before inner
       let view : SpanView := ⟨.address ⟨buffer, 1⟩, 1, 1, false⟩
       let after ← field.store before view
-      return (← field.load after).reference) = .ok (.address ⟨1, 1⟩) := rfl
+      return (← field.load after).reference) = .ok (.address ⟨2, 1⟩) := rfl
 #print axioms outer_frame_borrow
 
 /-- A new frame cannot retain one of its local buffers in a field owned by its caller. -/
 theorem younger_frame_rejected :
     withField (fun destination _ before => do
-      let callee := frame before
+      let (callee, before) := enter before
       let (source, callee, before) ← ReadOnlySpanField.reserve before callee
       let (buffer, before) ← allocate before ⟨.frame callee.activation, ⟨1, 1, []⟩, true, []⟩
       let after ← source.store before ⟨.address ⟨buffer, 0⟩, 1, 1, false⟩
@@ -134,5 +146,19 @@ theorem invalid_values :
       (field.store before { digits with length := 512 }).map fun _ => ())) =
       .ok (.error .unsupportedLayout, .error .unsupportedLayout, .error .outsideAllocation) := rfl
 #print axioms invalid_values
+
+/-- A caller without homes and its callee enter through the interpreter.
+    The callee's stack buffer is then offered to a field of the caller. -/
+private def storeCalleeBuffer : ExecutionResult (Checked Unit) := do
+  let (caller, entered) ← enterFrame emptyBody [] { Memory.empty with stackLimit := 16 }
+  let (callee, entered) ← enterFrame emptyBody [] entered
+  let (buffer, _, allocated) ← allocateStack entered callee 1 true
+  let .ok (field, _, reserved) := ReadOnlySpanField.reserve allocated caller
+    | .error .invalidState
+  return (field.store reserved ⟨buffer, 1, 1, false⟩).map fun _ => ()
+
+/-- Distinct activations reject the callee buffer when it is stored, before the callee returns. -/
+theorem rejects_callee_buffer : storeCalleeBuffer = .ok (.error .expiredLifetime) := rfl
+#print axioms rejects_callee_buffer
 
 end Tests.ReadOnlySpanField

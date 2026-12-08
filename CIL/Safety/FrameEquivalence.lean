@@ -353,12 +353,28 @@ theorem Memory.Equivalent.makeParameterHomes {m n : Memory} (same : m.Equivalent
       obtain ⟨rfl, rfl, resultEquivalent⟩ := related
       exact .ok ⟨rfl, rfl, resultEquivalent⟩
 
+/-- Equivalent memories stay equivalent when both issue the same activation identity. -/
+theorem Memory.Equivalent.issueActivation {m n : Memory} (same : m.Equivalent n)
+    (activation : Nat) :
+    Memory.Equivalent
+      { m with
+        cells := fun id offset => if id = activation then ⟨0, false⟩ else m.cells id offset
+        slots := fun id offset => if id = activation then .null else m.slots id offset
+        nextIdentity := activation + 1 }
+      { n with
+        cells := fun id offset => if id = activation then ⟨0, false⟩ else n.cells id offset
+        slots := fun id offset => if id = activation then .null else n.slots id offset
+        nextIdentity := activation + 1 } :=
+  ⟨same.allocations, by simp only [same.cells], same.permissions, rfl, same.staticBindings,
+    same.stackLimit, same.heapBudget, by simp only [same.slots], same.literals, same.pools⟩
+#print axioms Memory.Equivalent.issueActivation
+
 theorem Memory.Equivalent.enterFrame {m n : Memory} (same : m.Equivalent n)
     (body : CIL.Method) (args : List Value) :
     ResultEquivalent MemoryLastEquivalent (CIL.Safety.enterFrame body args m)
       (CIL.Safety.enterFrame body args n) := by
   simp only [CIL.Safety.enterFrame, same.nextIdentity]
-  apply ResultEquivalent.bind (same.makeSelectedLocals _ _ _ _)
+  apply ResultEquivalent.bind ((same.issueActivation _).makeSelectedLocals _ _ _ _)
   intro left right related
   obtain ⟨locals, owned, memory⟩ := left
   obtain ⟨otherLocals, otherOwned, otherMemory⟩ := right

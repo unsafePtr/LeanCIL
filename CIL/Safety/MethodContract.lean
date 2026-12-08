@@ -150,6 +150,13 @@ theorem Confined.of_memoryBelow {before after : Memory}
     fun id bound offset _ => kept.slots id bound offset⟩
 #print axioms Confined.of_memoryBelow
 
+/-- Frame entry's issued activation identity lies outside every earlier allocation. -/
+theorem Confined.issueActivation (footprint : List (Reference × Nat)) (m : Memory) :
+    Confined footprint m m.issueActivation :=
+  ⟨Nat.le_succ _, fun _ _ => rfl, fun _ bound _ _ => by simp [Nat.ne_of_lt bound],
+    fun _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ bound _ _ => by simp [Nat.ne_of_lt bound]⟩
+#print axioms Confined.issueActivation
+
 /-- Interval `inner` lies wholly inside interval `outer` of the same allocation. -/
 def Within (inner outer : Reference × Nat) : Prop :=
   inner.1.allocation = outer.1.allocation ∧ outer.1.offset ≤ inner.1.offset ∧

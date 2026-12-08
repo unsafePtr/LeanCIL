@@ -40,6 +40,102 @@ theorem enterScopes_new (scopes : Nat → Nat → Prop) (source target : Nat) :
     enterScopes scopes source target source target := Or.inr ⟨rfl, rfl⟩
 #print axioms enterScopes_new
 
+/-- Paired activation identities issued without storage extend the identity map.
+    Both identities hold reset cells and slots, so every observation is kept. -/
+theorem Memory.Renamed.issueActivation {mapping : AllocationRenaming}
+    {scopes : Nat → Nat → Prop} {source target : Memory}
+    (related : Memory.Renamed mapping scopes source target)
+    (sourceFormed : source.WellFormed) (targetFormed : target.WellFormed)
+    (staticBounds : ∀ binding ∈ source.staticBindings,
+      binding.2.allocation < mapping.sourceLimit) :
+    Memory.Renamed mapping.allocate scopes source.issueActivation target.issueActivation := by
+  have older : ∀ identity, identity < mapping.sourceLimit →
+      mapping.allocate.image identity = mapping.image identity :=
+    mapping.allocate_extends.image
+  have freshImage : mapping.allocate.image source.nextIdentity = target.nextIdentity := by
+    rw [← related.sourceLimit, mapping.allocate_fresh, related.targetLimit]
+  have apart : ∀ identity, identity < mapping.sourceLimit →
+      identity ≠ source.nextIdentity ∧ mapping.image identity ≠ target.nextIdentity :=
+    fun identity old => ⟨related.sourceLimit ▸ Nat.ne_of_lt old,
+      related.targetLimit ▸ Nat.ne_of_lt (mapping.bounded identity old)⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, related.stackLimit, related.heapBudget, ?_, ?_,
+    fun binding member => Nat.lt_succ_of_lt (related.literalsIssued binding member), ?_,
+    related.poolsIssued.mono (Nat.le_succ _)⟩
+  · simp only [AllocationRenaming.allocate, Memory.issueActivation, related.sourceLimit]
+  · simp only [AllocationRenaming.allocate, Memory.issueActivation, related.targetLimit]
+  · intro identity bound
+    change identity < mapping.sourceLimit + 1 at bound
+    by_cases old : identity < mapping.sourceLimit
+    · rw [older identity old]
+      exact related.allocations identity old
+    · have fresh : identity = source.nextIdentity := by rw [← related.sourceLimit]; omega
+      subst identity
+      rw [freshImage]
+      change Option.Rel _ (source.allocations source.nextIdentity)
+        (target.allocations target.nextIdentity)
+      rw [sourceFormed.fresh, targetFormed.fresh]
+      exact .none
+  · intro identity bound offset
+    change identity < mapping.sourceLimit + 1 at bound
+    by_cases old : identity < mapping.sourceLimit
+    · obtain ⟨sourceDifferent, targetDifferent⟩ := apart identity old
+      simpa only [Memory.issueActivation, older identity old, sourceDifferent,
+        targetDifferent, ite_false] using related.cells identity old offset
+    · have fresh : identity = source.nextIdentity := by rw [← related.sourceLimit]; omega
+      subst identity
+      simp [Memory.issueActivation, freshImage]
+  · intro reference bound writing
+    change reference.allocation < mapping.sourceLimit + 1 at bound
+    by_cases old : reference.allocation < mapping.sourceLimit
+    · change permitted target writing (mapping.allocate.reference reference) =
+        permitted source writing reference
+      rw [mapping.allocate_extends.reference reference old]
+      exact related.permissions reference old writing
+    · have fresh : reference.allocation = mapping.sourceLimit :=
+        Nat.le_antisymm (Nat.le_of_lt_succ bound) (Nat.le_of_not_gt old)
+      have sourceFresh : source.nextIdentity ≤ reference.allocation := by
+        simp only [fresh, related.sourceLimit, Nat.le_refl]
+      have targetFresh : target.nextIdentity ≤
+          (mapping.allocate.reference reference).allocation := by
+        simp only [AllocationRenaming.reference, fresh, AllocationRenaming.allocate_fresh,
+          related.targetLimit, Nat.le_refl]
+      exact (targetFormed.future_permission _ targetFresh writing).trans
+        (sourceFormed.future_permission _ sourceFresh writing).symm
+  · change target.staticBindings = source.staticBindings.map _
+    rw [related.staticBindings]
+    apply List.map_congr_left
+    intro binding member
+    exact congrArg (fun reference => (binding.1, reference))
+      (mapping.allocate_extends.reference binding.2 (staticBounds binding member)).symm
+  · intro identity bound offset
+    change identity < mapping.sourceLimit + 1 at bound
+    by_cases old : identity < mapping.sourceLimit
+    · obtain ⟨sourceDifferent, targetDifferent⟩ := apart identity old
+      simp only [Memory.issueActivation, older identity old, sourceDifferent, targetDifferent,
+        ite_false, related.slots identity old offset]
+      cases held : source.slots identity offset with
+      | null => rfl
+      | address reference =>
+        have referenceOld : reference.allocation < mapping.sourceLimit := by
+          rw [related.sourceLimit]
+          exact sourceFormed.slots _ _ _ held
+        exact congrArg ManagedReference.address
+          (mapping.allocate_extends.reference reference referenceOld).symm
+    · have fresh : identity = source.nextIdentity := by rw [← related.sourceLimit]; omega
+      subst identity
+      simp [Memory.issueActivation, freshImage, AllocationRenaming.managedReference]
+  · change target.literals = source.literals.map _
+    rw [related.literals]
+    apply List.map_congr_left
+    intro binding member
+    exact congrArg (fun reference => (binding.1, reference))
+      (mapping.allocate_extends.reference binding.2 (related.literalsIssued binding member)).symm
+  · change target.pools = source.pools.mapIds mapping.allocate.image
+    rw [related.pools]
+    exact source.pools.mapIds_congr _ _ fun identity member =>
+      (mapping.allocate_extends.image identity (related.poolsIssued identity member)).symm
+#print axioms Memory.Renamed.issueActivation
+
 /-- Ordinary frame entry allocates corresponding retained homes and private deleted homes. -/
 theorem Memory.Renamed.enterFrameUnmodeled {mapping : AllocationRenaming}
     {scopes : Nat → Nat → Prop} {source target : Memory}
@@ -62,14 +158,17 @@ theorem Memory.Renamed.enterFrameUnmodeled {mapping : AllocationRenaming}
   let enteredScopes := enterScopes scopes source.nextIdentity target.nextIdentity
   have extended : Memory.Renamed mapping enteredScopes source target :=
     related.extendScopes (fun left right scope => Or.inl scope)
+  have issued := extended.issueActivation sourceFormed targetFormed staticBounds
   obtain ⟨later, sourceSlots, targetSlots, sourceOwned, targetOwned, sourceAfter, targetAfter,
     extension, sourceMade, targetMade, remains, slots, owned⟩ :=
-    extended.makeLocalsUnmodeled sourceFormed targetFormed staticBounds source.nextIdentity
-      target.nextIdentity (enterScopes_new _ _ _) selected targetReady.layouts
+    issued.makeLocalsUnmodeled sourceFormed.issueActivation targetFormed.issueActivation
+      (fun binding member => Nat.lt_succ_of_lt (staticBounds binding member))
+      source.nextIdentity target.nextIdentity (enterScopes_new _ _ _) selected
+      targetReady.layouts
   let sourceFrame : Frame := ⟨source.nextIdentity, sourceSlots, sourceOwned, 0, []⟩
   let targetFrame : Frame := ⟨target.nextIdentity, targetSlots, targetOwned, 0, []⟩
-  refine ⟨later, sourceFrame, targetFrame, sourceAfter, targetAfter, extension,
-    ?_, ?_, remains, ?_⟩
+  refine ⟨later, sourceFrame, targetFrame, sourceAfter, targetAfter,
+    mapping.allocate_extends.trans extension, ?_, ?_, remains, ?_⟩
   · simp only [enterFrame_of_no_opaque _ _ _ sourceReady.noOpaque, sourceReady.initializers,
       sourceMade, sourceReady.parameterHomes]
     simp only [makeParameterHomes, Bind.bind, Except.bind,
@@ -116,13 +215,16 @@ theorem Memory.Renamed.enterFrameInitialized {mapping : AllocationRenaming}
   let enteredScopes := enterScopes scopes source.nextIdentity target.nextIdentity
   have extended : Memory.Renamed mapping enteredScopes source target :=
     related.extendScopes (fun left right scope => Or.inl scope)
+  have issued := extended.issueActivation sourceFormed targetFormed staticBounds
   obtain ⟨later, targetSlots, targetOwned, targetAfter, extension, targetMade,
     remains, slots, owned⟩ :=
-    extended.makeLocalsInitialized sourceFormed targetFormed staticBounds source.nextIdentity
-      target.nextIdentity (enterScopes_new _ _ _) selected targetReady.layouts made
+    issued.makeLocalsInitialized sourceFormed.issueActivation targetFormed.issueActivation
+      (fun binding member => Nat.lt_succ_of_lt (staticBounds binding member))
+      source.nextIdentity target.nextIdentity (enterScopes_new _ _ _) selected
+      targetReady.layouts made
   let targetFrame : Frame := ⟨target.nextIdentity, targetSlots, targetOwned, 0, []⟩
-  refine ⟨later, _, targetFrame, sourceAfter, targetAfter, extension, originalEntry,
-    ?_, remains, ?_⟩
+  refine ⟨later, _, targetFrame, sourceAfter, targetAfter,
+    mapping.allocate_extends.trans extension, originalEntry, ?_, remains, ?_⟩
   · simp only [enterFrame_of_no_opaque _ _ _ targetReady.noOpaque,
       targetMade, targetReady.parameterHomes]
     simp only [makeParameterHomes, Bind.bind, Except.bind,

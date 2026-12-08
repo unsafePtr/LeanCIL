@@ -582,11 +582,11 @@ theorem wordFieldsContract_holds {program : CIL.Program} {callee : Nat} {body : 
         simp [checkedValue, numericValue, ih, Bind.bind, Except.bind, Pure.pure, Except.pure]
     rw [scalarChecked]
   have setup : enterFrame body ((wordFieldsContract fields.length).args (this, words)) memory =
-      .ok (⟨memory.nextIdentity, [], [], 0, []⟩, memory) := by
+      .ok (⟨memory.nextIdentity, [], [], 0, []⟩, memory.issueActivation) := by
     simp only [enterFrame, witness.opaqueVectorLocals, makeSelectedLocals, List.isEmpty_nil,
       ite_true, witness.localKinds, witness.locals, makeLocals, witness.parameterHomes,
       makeParameterHomes, List.map_nil, Bind.bind, Except.bind, Pure.pure, Except.pure,
-      List.append_nil]
+      List.append_nil, Memory.issueActivation]
   have retAt : body.code[3 * fields.length]? = some .ret := by
     rw [witness.code, wordFieldsConstructorCode,
       List.getElem?_append_right (by rw [wordFieldsStoreCode_length]; exact Nat.le_refl _),
@@ -594,8 +594,10 @@ theorem wordFieldsContract_holds {program : CIL.Program} {callee : Nat} {body : 
     rfl
   obtain ⟨fuel, final, ran, confined, readback⟩ :=
     run_wordFieldsStoreCode found rfl witness.plainThis retAt witness.returnsValue
-      witness.returnNarrow fields words 0 memory allocation witness.nonempty sameLen
-      (Nat.zero_add _) formed ready (fun i hi => by
+      witness.returnNarrow fields words 0 memory.issueActivation allocation witness.nonempty
+      sameLen (Nat.zero_add _) formed.issueActivation
+      ⟨ready.present, ready.live, ready.position, ready.layout, ready.extent, ready.aligned,
+        ready.mutable, ready.permission⟩ (fun i hi => by
         obtain ⟨c0, c1, c2⟩ := wordFieldsStoreCode_getElem? fields 1 i hi
         have lenStore := wordFieldsStoreCode_length fields 1
         have b0 : body.code[3 * (0 + i)]? = some (.ldarg 0) := by
@@ -621,7 +623,7 @@ theorem wordFieldsContract_holds {program : CIL.Program} {callee : Nat} {body : 
   apply WP.adequate.mpr
   refine invoke_exists_of_run found checkedArgs setup ?_
   refine ⟨fuel, final, [], by simpa using ran, ?_, (), rfl, ?_⟩
-  · simpa [wordFieldsContract, leaveFrame] using confined
+  · simpa [wordFieldsContract, leaveFrame] using (Confined.issueActivation _ memory).trans confined
   · simpa [wordFieldsContract, leaveFrame] using readback
 
 #print axioms sequentialWordBytes_length

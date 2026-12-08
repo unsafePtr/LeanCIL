@@ -441,10 +441,16 @@ def makeParameterHomes (activation : Nat) (parameters : List (Nat × CIL.LocalKi
     return ((index, slot) :: homes, owned ++ other, memory)
 
 /-- Sets up a callee activation under a fresh identity: its locals and parameter homes.
+    The activation consumes its identity, so no two live frames share a storage label.
+    The identity holds no storage, and its cells and slots are reset as `allocate` resets them.
     Parameter homes are appended to the locals. -/
 def enterFrame (body : CIL.Method) (args : List Value) (m : Memory) :
     ExecutionResult (Frame × Memory) := do
   let activation := m.nextIdentity
+  let m := { m with
+    cells := fun id offset => if id = activation then ⟨0, false⟩ else m.cells id offset
+    slots := fun id offset => if id = activation then .null else m.slots id offset
+    nextIdentity := activation + 1 }
   let (locals, owned, memory) ←
     makeSelectedLocals activation body.opaqueVectorLocals body.localKinds body.locals m
   let (parameters, parameterIds, memory) ←
@@ -460,6 +466,10 @@ theorem enterFrame_of_no_opaque (body : CIL.Method) (args : List Value) (m : Mem
     (noOpaque : body.opaqueVectorLocals = []) :
     enterFrame body args m = (do
       let activation := m.nextIdentity
+      let m := { m with
+        cells := fun id offset => if id = activation then ⟨0, false⟩ else m.cells id offset
+        slots := fun id offset => if id = activation then .null else m.slots id offset
+        nextIdentity := activation + 1 }
       let (locals, owned, memory) ← makeLocals activation body.localKinds body.locals m
       let (parameters, parameterIds, memory) ←
         makeParameterHomes activation body.parameterHomes args memory
