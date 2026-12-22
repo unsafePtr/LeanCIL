@@ -644,9 +644,10 @@ private def externalResult (site : CallSite) (identity : String) : ScalarKind :=
       | none => .other
     | _ => .other
 
-/-- The kind a call pushes. -/
+/-- The kind a call pushes. `String.Create` pushes the string it creates. -/
 private def callResult (site : CallSite) : ScalarKind :=
   if pointerDisplacementSite site || spanReferenceResult site then .reference
+  else if (stringCreateCallback? site.method).isSome then .object
   else match site.target with
     | .managed _ => scalarType site.returnType
     | .external identity => externalResult site identity
@@ -785,6 +786,10 @@ def scalarTransfer (raw : RawMethod) (instruction : RawInstruction)
       if role == some .argument then return .methodPointer signature :: stack else none
     else if managedSignature signature.typeExpr != some signature then none else
       return .methodPointer signature :: stack
+  -- A cached delegate's test pops the delegate it loaded; only that fold has an interior branch.
+  if (opcode == 45 || opcode == 58) && role == some .interior then
+    let .other :: tail := stack | none
+    return tail
   -- A cached delegate's construction takes its receiver and the address the fold keeps.
   if opcode == 115 && role == some .interior then
     if let .call site := instruction.operand then

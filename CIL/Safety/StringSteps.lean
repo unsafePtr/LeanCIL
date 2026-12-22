@@ -124,24 +124,27 @@ theorem callbackCall_negative {method : CIL.Extraction.MethodRef}
 
 #print axioms callbackCall_negative
 
-/-- A zero length loads the interned empty literal as `ldstr ""` does.
+/-- A zero length loads the interned empty literal as `ldstr ""` does (`literalObject`).
     The caller continues at the next pc, and the callback is not entered. -/
 theorem callbackCall_zero {method : CIL.Extraction.MethodRef}
     {catalog : List CIL.ManagedTarget} {pointer : CIL.MethodPointer} {callee : Nat}
-    (selected : stringCreateTarget method catalog pointer = some callee) (pc : Nat)
-    (frame : Frame) (state : Value) (rest : List Value) (memory : Memory) :
+    {length : BitVec 32} (selected : stringCreateTarget method catalog pointer = some callee)
+    (zero : length = 0) (pc : Nat) (frame : Frame) (state : Value) (rest : List Value)
+    (memory : Memory) :
     callbackCall method catalog false pc frame
-        (.methodPointer pointer :: state :: .scalar (.i32 0) :: rest) memory =
-      (do
-        let (memory, values) ← stringLiteralInstruction "" rest memory
-        return .next (pc + 1) values frame memory) := by
+        (.methodPointer pointer :: state :: .scalar (.i32 length) :: rest) memory =
+      match literalObject memory "" with
+      | .ok literal => .ok (.next (pc + 1) (literal :: rest) frame memory)
+      | .error fault => .error fault := by
+  subst zero
   unfold stringCreateTarget at selected
   cases found : CIL.Extraction.stringCreateCallback? method with
   | none => simp [found] at selected
   | some callback =>
     simp only [found, Option.bind_some] at selected
-    simp only [callbackCall, found, Bool.false_eq_true, ite_false, stringCreateStep, selected]
-    rfl
+    simp only [callbackCall, found, Bool.false_eq_true, ite_false, stringCreateStep, selected,
+      stringLiteralInstruction]
+    cases literalObject memory "" <;> rfl
 
 #print axioms callbackCall_zero
 

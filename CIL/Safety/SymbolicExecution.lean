@@ -7213,6 +7213,7 @@ def cilRunStepNodes (facts : Array Term) : TacticM Unit := withMainContext do
     cilFetchedOp ``CIL.Safety.run_next (fun e => e.eq?.map (·.2.1)) 3 facts
   -- A construction under an `.object` link runs its constructor as a call before continuing in
   -- the caller; under an `.aggregate` link it steps on as any other instruction does.
+  -- `String.Create` of a zero length also continues in the caller without entering its callback.
   let constructs := operation == ``CIL.Instruction.newobj
   let modelled ← unlinkedModelSite operation instructionSyntax facts
   -- These fault before their callee runs: a call site the link table omits, a short heap
@@ -7221,11 +7222,9 @@ def cilRunStepNodes (facts : Array Term) : TacticM Unit := withMainContext do
   evalTactic (← if operation == ``CIL.Instruction.ret then
       `(tactic| cil_checked_return_at $methodSyntax $instructionSyntax [$facts,*])
     else if (callsCallee operation || constructs) && !modelled then
-      let call ← if constructs then
-          `(tactic| first
-            | cil_checked_call_open_at $methodSyntax $instructionSyntax [$facts,*]
-            | cil_checked_next_at $methodSyntax $instructionSyntax [$facts,*])
-        else `(tactic| cil_checked_call_open_at $methodSyntax $instructionSyntax [$facts,*])
+      let call ← `(tactic| first
+          | cil_checked_call_open_at $methodSyntax $instructionSyntax [$facts,*]
+          | cil_checked_next_at $methodSyntax $instructionSyntax [$facts,*])
       if faulting && faultsFirst then
         `(tactic| first
           | cil_checked_fault_at $methodSyntax $instructionSyntax [$facts,*]

@@ -13,7 +13,7 @@ A negative count throws `ArgumentOutOfRangeException` at the call.
 Two copies of `A` fill a fresh string through the lambda.
 -/
 
-open CIL CIL.Safety
+open CIL.Safety
 namespace ExampleProof
 
 /-- `String.Create` enters the lambda, method 1, for the address the method takes. -/
