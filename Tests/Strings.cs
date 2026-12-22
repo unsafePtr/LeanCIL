@@ -26,7 +26,8 @@ foreach (var (source, entry) in new[]
     ("Examples/Proofs/StringLiterals.lean", "Strings::SameText()"),
     ("Examples/Proofs/StringDefault.lean", "Strings::OrNone(System.String)"),
     ("Examples/Proofs/StringEmpty.lean", "Strings::Empty()"),
-    ("Examples/Proofs/StringFill.lean", "Strings::Stars(System.Int32)")
+    ("Examples/Proofs/StringFill.lean", "Strings::Stars(System.Int32)"),
+    ("Examples/Proofs/StringCreate.lean", "Strings::Repeat(System.Int32,System.Char)")
 })
 {
     var proof = Path.GetFileNameWithoutExtension(source);
@@ -83,6 +84,59 @@ foreach (var mutation in new[] { "emptyScope", "emptyType", "fillScope" })
         throw new InvalidOperationException($"String lookalike accepted or misreported: {mutation}\n{result.Output}");
     }
     Console.WriteLine($"PASS string lookalike rejected: {mutation}");
+}
+
+// String.Create folds the compiler's cached delegate only when no other code changes the cache or its singleton.
+// The lambda must also never read its receiver, which the model passes as null.
+const string repeatSelector = "Strings::Repeat(System.Int32,System.Char)";
+foreach (var (mutation, expected) in new[]
+{
+    ("cacheCleared", "every access to the cache is such a window with the same target"),
+    ("singletonStored", "no code but its static constructor writes or addresses the receiver"),
+    ("receiverRead", "the target is a non-virtual instance method that never reads its receiver"),
+})
+{
+    var output = Path.Combine(root, "DelegateCache-" + mutation);
+    Directory.CreateDirectory(output);
+    var dll = Path.Combine(output, "Examples.dll");
+    using (var module = ModuleDefinition.ReadModule(assembly))
+    {
+        var strings = module.GetType("Examples.Strings");
+        var lambdas = strings.NestedTypes.Single(type => type.Name == "<>c");
+        var cache = lambdas.Fields.Single(field => field.Name.StartsWith("<>9__", StringComparison.Ordinal));
+        var singleton = lambdas.Fields.Single(field => field.Name == "<>9");
+        var stars = strings.Methods.Single(method => method.Name == "Stars").Body.GetILProcessor();
+        var first = stars.Body.Instructions[0];
+        switch (mutation)
+        {
+            case "cacheCleared":
+                stars.InsertBefore(first, stars.Create(OpCodes.Ldnull));
+                stars.InsertBefore(first, stars.Create(OpCodes.Stsfld, cache));
+                break;
+            case "singletonStored":
+                stars.InsertBefore(first, stars.Create(OpCodes.Ldnull));
+                stars.InsertBefore(first, stars.Create(OpCodes.Stsfld, singleton));
+                break;
+            case "receiverRead":
+                var lambda = lambdas.Methods
+                    .Single(method => method.Name.StartsWith("<Repeat>", StringComparison.Ordinal))
+                    .Body.GetILProcessor();
+                var entry = lambda.Body.Instructions[0];
+                lambda.InsertBefore(entry, lambda.Create(OpCodes.Ldarg_0));
+                lambda.InsertBefore(entry, lambda.Create(OpCodes.Pop));
+                break;
+            default: throw new InvalidOperationException("Unknown delegate cache fixture: " + mutation);
+        }
+        module.Write(dll);
+    }
+    var result = Execute(["dotnet", ExtractorPath, "extract", dll, repeatSelector, output]);
+    if (result.Code != 1 || File.Exists(Path.Combine(output, "Extracted.lean")) ||
+        !result.Output.Replace("\r\n", "\n").Contains(expected, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException(
+            $"Delegate cache mutation accepted or misreported: {mutation}\n{result.Output}");
+    }
+    Console.WriteLine($"PASS delegate cache mutation rejected: {mutation}");
 }
 
 // The compiled #US entry contains controls and both ends of the supplementary scalar range.

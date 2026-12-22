@@ -755,12 +755,13 @@ internal sealed class GenericEvidence(PinnedAssemblies? pinned, LayoutEvidence l
     {
         var instructions = method.Body.Instructions;
         var throws = Throws.Analyze(method, boundConstructors);
+        var delegates = DelegateCaches.Analyze(method);
         for (var pc = 0; pc < instructions.Count; pc++)
         {
             var instruction = instructions[pc];
             if (!reachable.Contains(instruction)) continue;
             if (boundConstructors?.Contains(instruction) == true || throws.Operands.Contains(instruction) ||
-                throws.Raises.ContainsKey(instruction))
+                throws.Raises.ContainsKey(instruction) || delegates.Owned.Contains(instruction))
                 continue;
             if (instruction.OpCode.Code == Code.Tail && instruction.Next?.OpCode.Code is Code.Call or Code.Calli)
                 continue;

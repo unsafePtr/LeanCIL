@@ -20,8 +20,9 @@ internal static partial class StaticValues
         string? ArrayElement = null, string? ArrayInitializer = null);
 
     // BitConverter.IsLittleEndian is a profile constant and String.Empty the interned empty literal.
-    // Neither is a module static value.
+    // Neither is a module static value, and neither is a delegate cache load that decodes to nop.
     internal static bool IsLoad(Instruction instruction) => instruction.OpCode.Code == Code.Ldsfld &&
+        !DelegateCaches.Folded(instruction) &&
         !FeatureProfile.PlatformFieldQuery((FieldReference)instruction.Operand) &&
         !StringModels.EmptyFieldQuery((FieldReference)instruction.Operand) ||
         instruction.OpCode.Code == Code.Ldsflda && instruction.Operand is FieldReference reference &&

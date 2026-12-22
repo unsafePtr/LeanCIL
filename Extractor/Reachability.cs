@@ -50,9 +50,10 @@ internal static class Reachability
         // Facts only move from a constant to unknown, so this reaches a fixed point.
         var typeTests = TypeTests.Analyze(method);
         var throws = Throws.Analyze(method, boundConstructors);
+        var delegates = DelegateCaches.Analyze(method);
         foreach (var handler in method.Body.ExceptionHandlers)
             if (typeTests.Interior.Contains(handler.HandlerStart) || throws.Interior.Contains(handler.HandlerStart) ||
-                TailCalls.IsInterior(handler.HandlerStart))
+                delegates.Interior.Contains(handler.HandlerStart) || TailCalls.IsInterior(handler.HandlerStart))
                 throw new InvalidDataException(
                     $"Exception handler starts inside a folded sequence: {handler.HandlerStart}");
         InstructionIndex? positions = null;
@@ -91,6 +92,8 @@ internal static class Reachability
                     throw new InvalidDataException($"Branch into a folded type comparison: {i}");
                 if (throws.Interior.Contains(target))
                     throw new InvalidDataException($"Branch into a folded throw: {i}");
+                if (delegates.Interior.Contains(target))
+                    throw new InvalidDataException($"Branch into a folded delegate cache: {i}");
             }
 
             if (i.Operand is Instruction target)

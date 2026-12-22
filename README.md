@@ -122,7 +122,7 @@ loaded and stored with the runtime's covariance check.
 Instance methods of closed generic classes and structs are specialized at their type arguments.
 A generic class instance is a receiver the caller supplies; it is never constructed and its fields are never read.
 Strings, including interned literals and `string.Empty`, and classes outside the model are opaque references that are passed, stored, compared and tested against null but never read.
-`new string(char, int)` creates a string.
+`new string(char, int)` creates a string, and `string.Create` fills a new string through a static lambda.
 Framework argument guards such as `ArgumentNullException.ThrowIfNull` are checked as runtime contracts.
 
 Each has restrictions documented in the [opcode support table](docs/OPCODES.md) and

@@ -12,8 +12,9 @@ public sealed class Labelled
 
 /// <summary>
 /// Strings as opaque references: they are passed, returned, stored, compared by identity and tested for null.
-/// Literals and <c>string.Empty</c> load the interned instance of their text, and <c>new string(char, int)</c>
-/// creates one. Nothing reads their characters.
+/// Literals and <c>string.Empty</c> load the interned instance of their text.
+/// <c>new string(char, int)</c> creates one, and so does <c>string.Create</c>, whose callback writes its characters.
+/// Nothing else reads or writes their characters.
 /// </summary>
 public static class Strings
 {
@@ -39,6 +40,13 @@ public static class Strings
 
     /// <summary>A run of <paramref name="count"/> stars, empty for zero; a negative count throws.</summary>
     public static string Stars(int count) => new string('*', count);
+
+    /// <summary>
+    /// A run of <paramref name="count"/> copies of <paramref name="fill"/> that a callback writes into the new string.
+    /// It is empty for zero, and a negative count throws.
+    /// </summary>
+    public static string Repeat(int count, char fill) =>
+        string.Create(count, fill, static (characters, value) => characters.Fill(value));
 
     /// <summary>Replaces the label of <paramref name="item"/> and returns the label it held.</summary>
     public static string? Relabel(Labelled item, string? label)

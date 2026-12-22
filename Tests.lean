@@ -132,6 +132,7 @@ import Tests.StackAllocation
 import Tests.StackAllocationEvidence
 import Tests.StackProbe
 import Tests.StringConstruction
+import Tests.StringCreate
 import Tests.StaticFieldSites
 import Tests.StaticValueEvidence
 import Tests.StepFlow

@@ -788,6 +788,7 @@ Examples:System.String Examples.Strings::Empty()	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::OrNone(System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Pick(System.Boolean,System.String,System.String)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Relabel(Examples.Labelled,System.String)	A	A	A	A	A	A	A	A
+Examples:System.String Examples.Strings::Repeat(System.Int32,System.Char)	A	A	A	A	A	A	A	A
 Examples:System.String Examples.Strings::Stars(System.Int32)	A	A	A	A	A	A	A	A
 Examples:System.String[] Examples.ArrayPooling::ReferenceElements(System.Int32)	B	B	B	B	B	B	B	B
 Examples:System.String[] Examples.TagArrays::Create(System.Int32)	A	A	A	A	A	A	A	A
@@ -1341,6 +1342,9 @@ Examples:System.Void Examples.StaticScalars::.cctor()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.StaticSpans::Write()	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.StaticValues::Overwrite()	B	B	B	B	B	B	B	B
 Examples:System.Void Examples.StaticValues::Select(System.Boolean,Examples.Word256&)	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.Strings/<>c::.cctor()	B	B	B	B	B	B	B	B
+Examples:System.Void Examples.Strings/<>c::.ctor()	A	A	A	A	A	A	A	A
+Examples:System.Void Examples.Strings/<>c::<Repeat>b__6_0(System.Span`1<System.Char>,System.Char)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.StructMethods::ChangeCopy(Examples.Counter)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.TagArrays::Put(System.String[],System.Int32,Examples.Tagged)	A	A	A	A	A	A	A	A
 Examples:System.Void Examples.TagArrays::Stamp(System.String[],Examples.Tagged,System.UInt64)	A	A	A	A	A	A	A	A

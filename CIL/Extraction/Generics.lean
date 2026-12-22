@@ -7,6 +7,7 @@ import CIL.Extraction.LinkIndex
 import CIL.Imports
 import CIL.Extraction.Assemblies
 import CIL.Extraction.GenericMath
+import CIL.Extraction.StringCreate
 
 /-!
 # Raw methods, generic instantiation and call binding
@@ -636,19 +637,39 @@ def managedTargetMatches (methods : Nat → Option SpecializedMethod)
     callee.closed.parameters.map callableType == signature.parameters &&
     managedSignature signature.typeExpr == some signature
 
-/-- Exact function address evidence; integer constants cannot acquire callable provenance. -/
+/-- A non-virtual instance method of a class, bound to its stable metadata.
+    Its signature omits the receiver.
+    No `calli` catalog lists such a target; only a `String.Create` callback catalog does. -/
+def managedInstanceTargetMatches (methods : Nat → Option SpecializedMethod)
+    (signature : ManagedSignature) (target : ManagedTarget) : Bool :=
+  match methods target.method with
+  | none => false
+  | some callee =>
+    target.identity.owner == callee.closed.owner &&
+    target.identity.token == callee.closed.token &&
+    target.identity.arguments == callee.arguments.map callableType &&
+    callee.closed.hasThis && callee.closed.objectReceiver && !callee.closed.isVirtual &&
+    !callee.closed.explicitThis && callee.closed.callingConvention == 0 &&
+    callableType callee.closed.returnType == signature.result &&
+    callee.closed.parameters.map callableType == signature.parameters
+
+/-- Exact function address evidence; integer constants cannot acquire callable provenance.
+    A static target has a callable signature.
+    An instance target is a non-virtual method of a class. -/
 def managedAddressMatches (methods : Nat → Option SpecializedMethod)
     (raw : RawInstruction) (target : ManagedTarget) (signature : ManagedSignature) : Bool :=
-  raw.opcode == 65030 && managedTargetMatches methods signature target &&
-  match raw.operand with
-  | .call site => site.target == .managed target.identity.token &&
+  raw.opcode == 65030 && match raw.operand with
+  | .call site =>
+    (if site.hasThis then managedInstanceTargetMatches methods signature target
+      else managedTargetMatches methods signature target) &&
+    site.target == .managed target.identity.token &&
     (match methods target.method with
       | some callee => site.declaringType.headScope.any callee.assembly.identity.spelledAs &&
         managedOwnerMatches site target.identity.owner callee.closed.ownerArgumentCount &&
         site.typeArguments == callee.arguments &&
         site.returnType == callee.closed.returnType && site.parameterTypes == callee.closed.parameters
       | none => false) &&
-    site.typeArguments.map callableType == target.identity.arguments && !site.hasThis &&
+    site.typeArguments.map callableType == target.identity.arguments &&
     callableType site.returnType == signature.result &&
     site.parameterTypes.map callableType == signature.parameters &&
     site.parameterCount == signature.parameters.length &&
@@ -806,6 +827,23 @@ def managedIndirectMatches (methods : Nat → Option SpecializedMethod)
       | none => false
   | _ => false
 
+/-- No instruction of `code` loads, addresses or stores argument 0.
+    A body that takes a receiver then computes the same for every receiver it is given. -/
+def receiverUnused (code : List RawInstruction) : Bool :=
+  code.all fun instruction => match argumentOperation instruction with
+    | some (.load 0) | some (.address 0) | some (.store 0) | none => false
+    | _ => true
+
+/-- The bodies a `String.Create` call may enter: distinct non-virtual instance methods of classes.
+    Each takes `callback` after a receiver that its code never reads. -/
+def callbackCatalogMatches (methods : Nat → Option SpecializedMethod)
+    (callback : ManagedSignature) (catalog : List ManagedTarget) : Bool :=
+  !catalog.isEmpty && managedIdentitiesDistinct (catalog.map ManagedTarget.identity) &&
+    catalog.all fun target => managedInstanceTargetMatches methods callback target &&
+      match methods target.method with
+      | some callee => receiverUnused callee.closed.code
+      | none => false
+
 /-- Every live managed call must select the independently instantiated definition
 with the exact substituted type arguments and signature; an external one, a matching import slot.
 `link` is the link of the call's pc, which names the body a `call` enters. -/
@@ -819,6 +857,14 @@ def validateManagedCallWith (methodCount : Nat)
   | .calli signature _, some (.indirect catalog) =>
     managedIndirectMatches methods raw signature catalog
   | .ldftn .., _ | .calli .., _ => false
+  -- `String.Create` of System.Runtime enters the callback its delegate's address names.
+  | .call method prefixes, some (.indirect catalog) => match raw.operand with
+    | .call site => raw.opcode == 40 && method == site.method && !prefixes.tail &&
+      prefixes.constrained.isNone && (site.target matches .external _) &&
+      match stringCreateCallback? method with
+      | some callback => callbackCatalogMatches methods callback catalog
+      | none => false
+    | _ => false
   -- Each listed body is a virtual instance method of a class with the slot's signature; which
   -- body each class selects is checked against the dispatch catalog.
   | .callvirt method, some (.virtual targets) => match raw.operand with
@@ -872,6 +918,7 @@ def _root_.CIL.Instruction.linkFits (modelled : CallOpcode × MethodRef → Bool
   match emitted with
   | .call method _ => match link with
     | some (.direct _) => !modelled (.call, method)
+    | some (.indirect _) => (stringCreateCallback? method).isSome && !modelled (.call, method)
     | none => modelled (.call, method)
     | some _ => false
   | .callvirt method => match link with
@@ -917,6 +964,10 @@ def validateLinkedCallWith (modelled : CallOpcode × MethodRef → Bool) (method
     | .call method _, some (.direct _) => !modelled (.call, method) &&
         ((!live || !modelledCallSite modelled raw) &&
           validateManagedCallWith methodCount methods imports raw live link emitted)
+    | .call method _, some (.indirect _) =>
+        (stringCreateCallback? method).isSome && !modelled (.call, method) &&
+        ((!live || !modelledCallSite modelled raw) &&
+          validateManagedCallWith methodCount methods imports raw live link emitted)
     | .call .., some _ => false
     | .callvirt method, none => modelled (.callvirt, method) && validateModelCall raw live emitted
     | .callvirt method, some _ => !modelled (.callvirt, method) && operandLinkFits emitted link &&
@@ -941,12 +992,14 @@ theorem validateLinkedCallWith_linkFits {modelled : CallOpcode × MethodRef → 
     simp [Instruction.linkFits, checked.1]
   · simp only [Bool.and_eq_true] at checked
     simp [Instruction.linkFits, checked.1]
+  · simp only [Bool.and_eq_true] at checked
+    simp [Instruction.linkFits, checked.1.1, checked.1.2]
   · simp at checked
   · simp only [Bool.and_eq_true] at checked
     simpa [Instruction.linkFits] using checked.1
   · simp only [Bool.and_eq_true] at checked
     simpa [Instruction.linkFits, Bool.and_eq_true] using checked.1
-  · rename_i noModel _ noOther noVirtual noVirtualOther
+  · rename_i noModel _ _ noOther noVirtual noVirtualOther
     simp only [Bool.and_eq_true] at checked
     unfold Instruction.linkFits
     split

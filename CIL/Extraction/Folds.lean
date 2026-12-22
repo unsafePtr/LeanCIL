@@ -2,15 +2,17 @@ import CIL.ExceptionType
 import CIL.Extraction.ValueDecoding
 import CIL.Extraction.SpanCalls
 import CIL.Extraction.RuntimeTypeModels
+import CIL.Extraction.StringModels
 
 /-!
 # Folded instruction sequences
 
-A closed `typeof(A) == typeof(B)` comparison yields its decided Boolean. An allowlisted
-exception construction binds the raised type to the `throw`. Its `ldnull` operands push the
-same null object reference as in ordinary code.
-`foldRoles` finds these sequences from the raw body alone and gives each instruction its
-role, which the feature and scalar checks then enforce.
+A closed `typeof(A) == typeof(B)` comparison yields its decided Boolean.
+An allowlisted exception construction binds the raised type to the `throw`.
+Its `ldnull` operands push the same null object reference as in ordinary code.
+A lazily cached delegate passed straight to `String.Create` pushes its target's address.
+`foldRoles` finds these sequences from the raw body alone and gives each instruction its role.
+The feature and scalar checks then enforce those roles.
 -/
 
 namespace CIL.Extraction
@@ -297,19 +299,52 @@ def Instruction.withSiteDecoder (roles : Array (Option FoldRole))
       if raw.opcode == 122 then .unadmitted raw.opcode else Instruction.ofClosedValue previous raw
     | some role => (Instruction.ofRole? role previous raw).getD (.unadmitted raw.opcode)
 
+/-- `D::.ctor(object, native int)`, the constructor of the delegate type `D`. -/
+def delegateConstructor (delegate : TypeExpr) : MethodRef :=
+  { owner := delegate, name := name!".ctor", hasThis := true, genericArity := 0,
+    returnType := .void, parameters := [actualParameter, .primitive .intPtr] }
+
+/-- Whether the compiler's lazily cached delegate passed to `String.Create` starts at `pc`.
+    The window is `ldsfld cache; dup; brtrue call; pop; ldsfld receiver; ldftn target`.
+    It goes on with `newobj D::.ctor(object, native int); dup; stsfld cache`.
+    The `call` at `pc + 9` is the branch's target.
+    The cache and the receiver are static fields of the target's class.
+    The cache holds the delegate type that `String.Create` takes. -/
+def delegateCacheFold (pc : Nat) : List RawInstruction → Bool
+  | ⟨_, 126, cache⟩ :: ⟨_, 37, .none⟩ :: ⟨_, branch, .target merge⟩ :: ⟨_, 38, .none⟩ ::
+      ⟨_, 126, .field owner _ _ _ true⟩ :: ⟨_, 65030, .call target⟩ ::
+      ⟨_, 115, .call constructor⟩ :: ⟨_, 37, .none⟩ :: ⟨_, 128, stored⟩ ::
+      ⟨_, 40, .call consumer⟩ :: _ =>
+    match cache with
+    | .field cacheOwner _ delegate _ true =>
+      (branch == 45 || branch == 58) && merge == pc + 9 && stored == cache &&
+        cacheOwner == owner && target.hasThis &&
+        target.declaringType == owner && constructor.method == delegateConstructor delegate &&
+        (stringCreateCallback? consumer.method).isSome &&
+        consumer.method.parameters.getLast? == some delegate
+    | _ => false
+  | _ => false
+
+/-- The roles of a cached delegate fold: its loads, test and store are `nop`.
+    Only the `ldftn` remains, so the call receives the target's address. -/
+def delegateCacheRoles : List (Option FoldRole) :=
+  [some .head, some .interior, some .interior, some .interior, some .interior, some .argument,
+    some .interior, some .interior, some .interior]
+
 /-- The raw head determines which bounded instruction window can form a fold. -/
 private inductive FoldHead where
-  | exception | tailPrefix | typeHandle
+  | exception | tailPrefix | typeHandle | delegateCache
 
 /-- Only these instructions can start a folded sequence. -/
 private def foldHead? : Nat → Option FoldHead
   | 20 | 114 | 115 => some .exception
   | 65044 => some .tailPrefix
   | 208 => some .typeHandle
+  | 126 => some .delegateCache
   | _ => none
 
-/-- The roles of a fold starting at `a`. -/
-private def foldAt (a : RawInstruction) (tail : List RawInstruction) :
+/-- The roles of a fold starting at `a`, at `pc`. -/
+private def foldAt (pc : Nat) (a : RawInstruction) (tail : List RawInstruction) :
     Option (List (Option FoldRole)) :=
   match foldHead? a.opcode with
   | some .exception =>
@@ -327,6 +362,8 @@ private def foldAt (a : RawInstruction) (tail : List RawInstruction) :
       [some .typeHead, some .typeOperand, some .typeOperand, some .typeOperand,
         some (if e.opcode == 40 || e.opcode == 65025 then .result value else .typeBranch value)]
     | _ => none
+  | some .delegateCache =>
+    if delegateCacheFold pc (a :: tail) then some delegateCacheRoles else none
   | _ => none
 
 /-- A non-fallthrough edge may enter ordinary code or the head of a fold. -/
@@ -340,7 +377,7 @@ private def foldRolesFrom (targeted : Nat → Bool) :
   | _, _, [] => []
   | pc, role :: pending, _ :: tail => role :: foldRolesFrom targeted (pc + 1) pending tail
   | pc, [], first :: tail =>
-    match foldAt first tail with
+    match foldAt pc first tail with
     | some (head :: rest) =>
       if (rest.zipIdx (pc + 1)).all (fun (role, atPc) => !targeted atPc || foldEntry (some role))
       then head :: foldRolesFrom targeted (pc + 1) rest tail
